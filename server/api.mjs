@@ -20,6 +20,8 @@ const str = (v, max, name, req = true) => { const s = String(v ?? '').trim(); if
 
 import { inviteMessage } from './mailer.mjs';
 import { claim, finish, resolve, aad, PublishError } from './publishing.mjs';
+import { aiAad } from './ai-config.mjs';
+import { createConfiguredProvider } from '../ai/registry.mjs';
 const NO_PUBLISH = { box: { configured: false }, adapters: {}, available: () => [] };
 // mail = { configured, appUrl, send } from server/mailer.mjs. An invite goes out by email when mail is configured; otherwise (or if sending fails) the link is returned so the person inviting can pass it on.
 export async function route(method, url, input, userId, db, email = '', mail = { configured: false }, pub = NO_PUBLISH) {
@@ -33,7 +35,7 @@ export async function route(method, url, input, userId, db, email = '', mail = {
     const token = String(input.token ?? '').trim().slice(0, 200);     // no separate message for an empty token: every failure reads the same
     return [200, await db.asUser(userId, c => c.query('select accept_invite($1) as r', [token]).then(r => r.rows[0].r), email)];
   }
-  if (!(m = url.match(/^\/api\/w\/([^/]+)\/(knowledge|content|me|settings|team|invites|profile|plan|channels|state)(?:\/([^/]+)(?:\/(status|revoke|resend|publish|resolve|verify))?)?$/))) return null;
+  if (!(m = url.match(/^\/api\/w\/([^/]+)\/(knowledge|content|me|settings|team|invites|profile|plan|channels|state|ai-config)(?:\/([^/]+)(?:\/(status|revoke|resend|publish|resolve|verify|test))?)?$/))) return null;
   const [, ws, what, rid, sub] = m;
   return db.asUser(userId, async c => {
     const member = (await c.query('select role from members where workspace_id = $1 and user_id = $2', [ws, userId])).rows[0];
@@ -43,6 +45,72 @@ export async function route(method, url, input, userId, db, email = '', mail = {
       if (typeof input.require_qa !== 'boolean') throw bad('require_qa must be true or false');
       if (member.role !== 'owner') throw bad('Only the owner can change this', 403);
       await c.query('update workspaces set require_qa = $1 where id = $2', [input.require_qa, ws]); return [200, { require_qa: input.require_qa }];
+    }
+
+    if (what === 'ai-config') {
+      if (!['owner', 'admin'].includes(member.role)) throw bad('Only an owner or administrator can manage AI provider settings', 403);
+      if (!rid && method === 'GET') {
+        const row = (await db.asPublisher(cc => cc.query(
+          'select provider, model, base_url, api_key_enc, enabled, updated_at from workspace_ai_config where workspace_id = $1',
+          [ws]
+        ))).rows[0];
+        return [200, { config: row ? { provider: row.provider, model: row.model, base_url: row.base_url,
+          enabled: row.enabled, key_configured: !!row.api_key_enc, updated_at: row.updated_at } :
+          { provider: 'openai', model: '', base_url: '', enabled: false, key_configured: false, updated_at: null } }];
+      }
+      if (!rid && method === 'PUT') {
+        const provider = str(input.provider, 20, 'Provider').toLowerCase();
+        const model = str(input.model, 160, 'Model');
+        const baseUrl = str(input.base_url, 500, 'API endpoint', false);
+        if (!['nvidia', 'openai', 'anthropic', 'custom'].includes(provider)) throw bad('Unsupported AI provider');
+        if (typeof input.enabled !== 'boolean') throw bad('enabled must be true or false');
+        const suppliedKey = str(input.api_key, 5000, 'API key', false);
+        if (!pub.box?.configured) throw bad('Encrypted credential storage is not configured on this server (CHANNEL_SECRET_KEY)', 503);
+        const old = (await db.asPublisher(cc => cc.query(
+          'select api_key_enc from workspace_ai_config where workspace_id = $1', [ws]
+        ))).rows[0];
+        const oldKey = old?.api_key_enc ? pub.box.open(old.api_key_enc, aiAad(ws)) : '';
+        const effectiveKey = suppliedKey || oldKey;
+        if (input.enabled && !effectiveKey) throw bad('Add an API key before enabling this provider');
+        if (effectiveKey) {
+          try { createConfiguredProvider({ provider, model, baseUrl, apiKey: effectiveKey }); }
+          catch (e) { throw bad(e.message); }
+        } else if (provider === 'custom' && !baseUrl) throw bad('Custom API endpoint is required');
+        const encrypted = suppliedKey ? pub.box.seal(suppliedKey, aiAad(ws)) : (old?.api_key_enc || '');
+        await db.asPublisher(cc => cc.query(
+          `insert into workspace_ai_config(workspace_id, provider, model, base_url, api_key_enc, enabled, updated_by, updated_at)
+           values ($1,$2,$3,$4,$5,$6,$7,now())
+           on conflict (workspace_id) do update set provider=excluded.provider, model=excluded.model,
+           base_url=excluded.base_url, api_key_enc=excluded.api_key_enc, enabled=excluded.enabled,
+           updated_by=excluded.updated_by, updated_at=now()`,
+          [ws, provider, model, baseUrl, encrypted, input.enabled, userId]
+        ));
+        return [200, { saved: true, provider, model, enabled: input.enabled, key_configured: !!encrypted }];
+      }
+      if (!rid && method === 'DELETE') {
+        await db.asPublisher(cc => cc.query('delete from workspace_ai_config where workspace_id = $1', [ws]));
+        return [200, { removed: true }];
+      }
+      if (rid === 'test' && method === 'POST') {
+        const suppliedKey = str(input.api_key, 5000, 'API key', false);
+        return [200, null, async () => {
+          const row = (await db.asPublisher(cc => cc.query(
+            'select provider, model, base_url, api_key_enc from workspace_ai_config where workspace_id = $1', [ws]
+          ))).rows[0];
+          const key = suppliedKey || (row?.api_key_enc ? pub.box.open(row.api_key_enc, aiAad(ws)) : '');
+          const providerId = input.provider || row?.provider, model = input.model || row?.model, baseUrl = input.base_url ?? row?.base_url;
+          if (!key) throw bad('Save an API key or enter one to test');
+          let client; try { client = createConfiguredProvider({ provider: providerId, model, baseUrl, apiKey: key }); }
+          catch (e) { throw bad(e.message); }
+          try {
+            await client.complete({ system: 'You are a connection test. Reply with the single word OK.', user: 'Reply OK.', maxTokens: 8, temperature: 0 });
+            return [200, { ok: true, provider: client.name, model: client.model }];
+          } catch (e) {
+            const msg = String(e.message || 'Connection failed').replace(/Bearer\\s+\\S+/gi, 'Bearer [redacted]').slice(0, 260);
+            throw bad('Connection test failed: ' + msg, 502);
+          }
+        }];
+      }
     }
     if (what === 'channels') {
       if (!rid && method === 'GET') {                                           // who is connected: never the credential
