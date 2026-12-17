@@ -106,7 +106,7 @@ export async function route(method, url, input, userId, db, email = '', mail = {
             await client.complete({ system: 'You are a connection test. Reply with the single word OK.', user: 'Reply OK.', maxTokens: 8, temperature: 0 });
             return [200, { ok: true, provider: client.name, model: client.model }];
           } catch (e) {
-            const msg = String(e.message || 'Connection failed').replace(/Bearer\\s+\\S+/gi, 'Bearer [redacted]').slice(0, 260);
+            const msg = String(e.message || 'Connection failed').replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').slice(0, 260);
             throw bad('Connection test failed: ' + msg, 502);
           }
         }];
