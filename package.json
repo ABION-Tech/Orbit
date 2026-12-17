@@ -1,0 +1,20 @@
+{
+  "name": "orbit-ai",
+  "version": "0.12.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "migrate": "node server/migrate.mjs",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:browser": "node tests/browser/integrations.mjs && node tests/browser/signed-in.mjs",
+    "check-env": "node scripts/check-env.mjs",
+    "verify-deploy": "node scripts/verify-deploy.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
