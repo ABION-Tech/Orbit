@@ -1,6 +1,6 @@
 // ORBIT server. No dependencies (Node 18+). Run: node server.mjs
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
-import { status, getProvider } from './ai/registry.mjs'; import { weekPlan, qaCheck } from './ai/tasks.mjs'; import { runAiTask, isAiTask, aiUsage } from './server/ai-run.mjs'; import { integrationStatus } from './server/integrations.mjs'; import { verifyJwt, bearer } from './server/auth.mjs'; import { route } from './server/api.mjs'; import { createDb, httpError } from './server/db.mjs'; import { createMailer } from './server/mailer.mjs'; import { createPublishing } from './server/publishing.mjs';
+import { status, getProvider } from './ai/registry.mjs'; import { weekPlan, qaCheck } from './ai/tasks.mjs'; import { runAiTask, isAiTask, aiUsage } from './server/ai-run.mjs'; import { integrationStatus } from './server/integrations.mjs'; import { verifyJwt, bearer } from './server/auth.mjs'; import { route } from './server/api.mjs'; import { createDb, httpError } from './server/db.mjs'; import { createMailer } from './server/mailer.mjs'; import { createPublishing } from './server/publishing.mjs'; import { resolveWorkspaceAiProvider } from './server/ai-config.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 for (const f of ['.env']) { try { for (const l of fs.readFileSync(path.join(here, f), 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ''); } } catch {} }
 
@@ -73,8 +73,8 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
         const { userId, email } = verifyJwt(bearer(req), jwtSecret);            // 401 without a valid token
         if (apiLimiter.limited('u:' + userId)) { req.resume(); return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' }); }
         let ai = url.match(/^\/api\/w\/([^/]+)\/ai\/([a-z-]+)$/);
-        if (req.method === 'POST' && ai && isAiTask(ai[2])) { const input = await body(req); let provider; try { provider = getProvider(); } catch { throw Object.assign(new Error('AI is not configured on this server'), { status: 503 }); }
-          let out; try { out = await runAiTask({ db: await getDb(), userId, ws: ai[1], name: ai[2], input, provider }); } catch (e) { throw (e.status || e.code) ? e : Object.assign(e, { status: 502 }); } log(`[${id}] ${url} ok ${out.provider}/${out.model} ${out.tokens.in + out.tokens.out} tokens`); return send(res, 200, out, hdr); }
+        if (req.method === 'POST' && ai && isAiTask(ai[2])) { const input = await body(req); const db = await getDb(); const provider = await resolveWorkspaceAiProvider({ db, ws: ai[1], box: publishing.box });
+          let out; try { out = await runAiTask({ db, userId, ws: ai[1], name: ai[2], input, provider }); } catch (e) { throw (e.status || e.code) ? e : Object.assign(e, { status: 502 }); } log(`[${id}] ${url} ok ${out.provider}/${out.model} ${out.tokens.in + out.tokens.out} tokens`); return send(res, 200, out, hdr); }
         if (req.method === 'GET' && (ai = url.match(/^\/api\/w\/([^/]+)\/ai\/usage$/))) { const out = await (await getDb()).asUser(userId, async c => (await c.query('select is_member($1) as m', [ai[1]])).rows[0].m ? aiUsage(c, ai[1]) : null); return out ? send(res, 200, out, hdr) : send(res, 404, { error: 'Not found' }, hdr); }
         const input = req.method === 'GET' ? {} : await body(req);
         const out = await route(req.method, url, input, userId, await getDb(), email, mail, publishing);
