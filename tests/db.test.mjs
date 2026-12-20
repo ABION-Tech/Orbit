@@ -7,8 +7,8 @@ const URL_ = process.env.TEST_DATABASE_URL, skip = !URL_ && 'TEST_DATABASE_URL n
 const SECRET = 'test-secret-test-secret-test-secret', ids = { a: crypto.randomUUID(), b: crypto.randomUUID(), c: crypto.randomUUID() };
 let app, base, ws = {}, mod;
 const pools = new Set();
-const openDb = async () => { const db = await openDb(); pools.add(db); return db; };
-const closeDb = async db => { pools.delete(db); await closeDb(db); };
+const openDb = async () => { const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_); pools.add(db); return db; };
+const closeDb = async db => { pools.delete(db); await db.close(); };
 const tok = (u, over = {}) => mod.signJwt({ sub: u, role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 600, ...over }, SECRET);
 const call = (method, path, user, body, token) => fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(user || token ? { authorization: 'Bearer ' + (token || tok(user)) } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async r => ({ status: r.status, json: await r.json().catch(() => ({})) }));
 
