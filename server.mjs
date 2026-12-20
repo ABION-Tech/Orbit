@@ -1,6 +1,6 @@
 // ORBIT server. No dependencies (Node 18+). Run: node server.mjs
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
-import { status, getProvider } from './ai/registry.mjs'; import { weekPlan, qaCheck } from './ai/tasks.mjs'; import { runAiTask, isAiTask, aiUsage } from './server/ai-run.mjs'; import { integrationStatus } from './server/integrations.mjs'; import { verifyJwt, bearer } from './server/auth.mjs'; import { route } from './server/api.mjs'; import { createDb, httpError } from './server/db.mjs'; import { createMailer } from './server/mailer.mjs'; import { createPublishing } from './server/publishing.mjs'; import { resolveWorkspaceAiProvider } from './server/ai-config.mjs';
+import { status, getProvider } from './ai/registry.mjs'; import { weekPlan, qaCheck } from './ai/tasks.mjs'; import { runAiTask, isAiTask, aiUsage } from './server/ai-run.mjs'; import { integrationStatus } from './server/integrations.mjs'; import { verifySupabaseAccessToken, bearer } from './server/auth.mjs'; import { route } from './server/api.mjs'; import { createDb, httpError } from './server/db.mjs'; import { createMailer } from './server/mailer.mjs'; import { createPublishing } from './server/publishing.mjs'; import { resolveWorkspaceAiProvider } from './server/ai-config.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 for (const f of ['.env']) { try { for (const l of fs.readFileSync(path.join(here, f), 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ''); } } catch {} }
 
@@ -40,7 +40,7 @@ const body = req => new Promise((ok, no) => {
   req.on('error', () => no(Object.assign(new Error('Request aborted'), { status: 400 })));
 });
 
-export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here, 'public', 'index.html'), log = console.log, databaseUrl = process.env.DATABASE_URL, jwtSecret = process.env.AUTH_JWT_SECRET, mail = createMailer(), publishing = createPublishing() } = {}) {
+export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here, 'public', 'index.html'), log = console.log, databaseUrl = process.env.DATABASE_URL, supabaseUrl = process.env.SUPABASE_URL, supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY, verifyAccessToken = token => verifySupabaseAccessToken(token, supabaseUrl, supabasePublishableKey), mail = createMailer(), publishing = createPublishing() } = {}) {
   const limiter = createLimiter(), apiLimiter = createLimiter({ max: MAX_API_HITS }); let dbp;
   const getDb = () => dbp ||= createDb(databaseUrl);
   const sweep = setInterval(() => (limiter.prune(Date.now()), apiLimiter.prune(Date.now())), 30000); sweep.unref();
@@ -50,7 +50,7 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
       if (req.method === 'GET' && (url === '/' || url === '/index.html')) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...hdr }); return res.end(fs.readFileSync(page)); }
       if (req.method === 'GET' && url === '/api/health') {      // public, no secrets. ?deep=1 also pings the database (keeps a paused-on-inactivity project awake)
         if (limiter.limited('h:' + clientKey(req))) return send(res, 429, { error: 'Too many requests' }, hdr);
-        const out = { ok: true, version: VERSION, ai: status().ok, db: databaseUrl ? 'configured' : 'not_configured', mail: mail.configured ? 'configured' : 'not_configured', channels: publishing.box.configured ? 'configured' : 'not_configured', auth: jwtSecret ? 'configured' : 'not_configured' };
+        const out = { ok: true, version: VERSION, ai: status().ok, db: databaseUrl ? 'configured' : 'not_configured', mail: mail.configured ? 'configured' : 'not_configured', channels: publishing.box.configured ? 'configured' : 'not_configured', auth: supabaseUrl && supabasePublishableKey ? 'configured' : 'not_configured' };
         if (/[?&]deep=1\b/.test(req.url) && databaseUrl) { try { await (await getDb()).ping(); out.db = 'ok'; } catch (e) { out.db = 'error'; out.ok = false; log(`[${id}] health db error ${e.code || e.message}`); } }
         return send(res, out.ok ? 200 : 503, out, hdr);
       }
@@ -70,7 +70,7 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
       }
       if (url === '/api/workspaces' || url.startsWith('/api/w/') || url === '/api/invites/accept') {
         if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
-        const { userId, email } = verifyJwt(bearer(req), jwtSecret);            // 401 without a valid token
+        const { userId, email } = await verifyAccessToken(bearer(req)); // Supabase validates its own access tokens and signing-key rotation
         if (apiLimiter.limited('u:' + userId)) { req.resume(); return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' }); }
         let ai = url.match(/^\/api\/w\/([^/]+)\/ai\/([a-z-]+)$/);
         if (req.method === 'POST' && ai && isAiTask(ai[2])) { const input = await body(req); const db = await getDb(); const provider = await resolveWorkspaceAiProvider({ db, ws: ai[1], box: publishing.box });

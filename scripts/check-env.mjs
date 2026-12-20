@@ -1,5 +1,5 @@
 // Shows which settings are present. Never prints values. Usage: node scripts/check-env.mjs
-const need = [['DATABASE_URL', 'Postgres connection (Supabase: pooler URL, transaction mode)'], ['AUTH_JWT_SECRET', 'Verifies sign-in tokens (Supabase JWT secret)'], ['AI_PROVIDER', 'nvidia | anthropic | openai | custom | mock'], ['TRUST_PROXY', 'Set to 1 behind Vercel so rate limits see the real client']];
+const need = [['DATABASE_URL', 'Postgres connection (Supabase: pooler URL, transaction mode)'], ['SUPABASE_URL', 'Supabase project URL used to verify access tokens'], ['SUPABASE_PUBLISHABLE_KEY', 'Supabase publishable API key used for Auth verification'], ['AI_PROVIDER', 'nvidia | anthropic | openai | custom | mock'], ['TRUST_PROXY', 'Set to 1 behind Vercel so rate limits see the real client']];
 const keys = { nvidia: 'NVIDIA_API_KEY', anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', custom: 'AI_API_KEY' };
 let bad = 0;
 for (const [k, d] of need) { const ok = !!process.env[k]; if (!ok && k !== 'TRUST_PROXY') bad++; console.log((ok ? 'set     ' : 'MISSING ') + k.padEnd(18) + d); }
