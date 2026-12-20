@@ -9,7 +9,7 @@ export async function verifySupabaseAccessToken(token, supabaseUrl, publishableK
   if (!token) throw fail('Invalid or expired sign-in', 401);
   let response;
   try {
-    response = await fetchImpl(supabaseUrl.replace(/\\/+$/, '') + '/auth/v1/user', {
+    response = await fetchImpl(new URL('/auth/v1/user', supabaseUrl).toString(), {
       method: 'GET',
       headers: { apikey: publishableKey, authorization: 'Bearer ' + token },
       signal: AbortSignal.timeout(8000),
@@ -29,6 +29,8 @@ export async function verifySupabaseAccessToken(token, supabaseUrl, publishableK
 }
 
 export function bearer(req) {
-  const match = String(req.headers.authorization || '').match(/^Bearer\\s+(\\S+)$/i);
-  return match ? match[1] : '';
+  const header = String(req.headers.authorization || '').trim();
+  const split = header.indexOf(' ');
+  if (split < 0 || header.slice(0, split).toLowerCase() !== 'bearer') return '';
+  return header.slice(split + 1).trim().split(' ')[0] || '';
 }
