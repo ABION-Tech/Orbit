@@ -40,7 +40,7 @@ const body = req => new Promise((ok, no) => {
   req.on('error', () => no(Object.assign(new Error('Request aborted'), { status: 400 })));
 });
 
-export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here, 'public', 'index.html'), log = console.log, databaseUrl = process.env.DATABASE_URL, supabaseUrl = process.env.SUPABASE_URL, supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY, mail = createMailer(), publishing = createPublishing() } = {}) {
+export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here, 'public', 'index.html'), log = console.log, databaseUrl = process.env.DATABASE_URL, supabaseUrl = process.env.SUPABASE_URL, supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY, verifyAccessToken = token => verifySupabaseAccessToken(token, supabaseUrl, supabasePublishableKey), mail = createMailer(), publishing = createPublishing() } = {}) {
   const limiter = createLimiter(), apiLimiter = createLimiter({ max: MAX_API_HITS }); let dbp;
   const getDb = () => dbp ||= createDb(databaseUrl);
   const sweep = setInterval(() => (limiter.prune(Date.now()), apiLimiter.prune(Date.now())), 30000); sweep.unref();
@@ -70,7 +70,7 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
       }
       if (url === '/api/workspaces' || url.startsWith('/api/w/') || url === '/api/invites/accept') {
         if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
-        const { userId, email } = await verifySupabaseAccessToken(bearer(req), supabaseUrl, supabasePublishableKey); // Supabase validates its own access tokens and signing-key rotation
+        const { userId, email } = await verifyAccessToken(bearer(req)); // Supabase validates its own access tokens and signing-key rotation
         if (apiLimiter.limited('u:' + userId)) { req.resume(); return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' }); }
         let ai = url.match(/^\/api\/w\/([^/]+)\/ai\/([a-z-]+)$/);
         if (req.method === 'POST' && ai && isAiTask(ai[2])) { const input = await body(req); const db = await getDb(); const provider = await resolveWorkspaceAiProvider({ db, ws: ai[1], box: publishing.box });
