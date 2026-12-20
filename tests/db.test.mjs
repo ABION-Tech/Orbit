@@ -323,7 +323,7 @@ test('database itself: no second owner, no token_hash for members, no self-promo
 test('invite email: sent automatically with a working link; the token is not returned; a failed send falls back to the link; resend replaces the old invite', { skip }, async () => {
   const { createApp } = await import('../server.mjs'); const sent = []; let fail = false;
   const mail = { configured: true, appUrl: 'https://orbit.example', send: async m => { if (fail) throw new Error('down'); sent.push(m); } };
-  const app2 = createApp({ log() {}, databaseUrl: URL_, jwtSecret: SECRET, mail }); await new Promise(r => app2.server.listen(0, '127.0.0.1', r)); const b2 = 'http://127.0.0.1:' + app2.server.address().port;
+  const app2 = createApp({ log() {}, databaseUrl: URL_, verifyAccessToken: token => mod.verifyJwt(token, SECRET), mail }); await new Promise(r => app2.server.listen(0, '127.0.0.1', r)); const b2 = 'http://127.0.0.1:' + app2.server.address().port;
   const c2 = (m, p, t, body) => fetch(b2 + p, { method: m, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: body && JSON.stringify(body) }).then(async r => ({ status: r.status, json: await r.json().catch(() => ({})) }));
   const O = as(T.owner, T.oEmail);
   try {
@@ -445,7 +445,7 @@ test('publishing: connect, publish, refusals, unknown outcomes, resolve, and wha
   const { createPublishing } = await import('../server/publishing.mjs'); const { createBox } = await import('../server/secretbox.mjs'); const { createDb } = await import('../server/db.mjs'); const { createApp } = await import('../server.mjs');
   const { default: pg } = await import('pg');
   const g = await fakeGraph(), key = crypto.randomBytes(32).toString('base64');
-  const mk = async (box) => { const a = createApp({ log() {}, databaseUrl: URL_, jwtSecret: SECRET, publishing: createPublishing({ box, adapters: { facebook: createFacebook({ base: g.base, timeoutMs: 1500 }) } }) }); await new Promise(r => a.server.listen(0, '127.0.0.1', r)); return a; };
+  const mk = async (box) => { const a = createApp({ log() {}, databaseUrl: URL_, verifyAccessToken: token => mod.verifyJwt(token, SECRET), publishing: createPublishing({ box, adapters: { facebook: createFacebook({ base: g.base, timeoutMs: 1500 }) } }) }); await new Promise(r => a.server.listen(0, '127.0.0.1', r)); return a; };
   const app2 = await mk(createBox(key)), app3 = await mk(createBox('')), b2 = 'http://127.0.0.1:' + app2.server.address().port, b3 = 'http://127.0.0.1:' + app3.server.address().port;
   const on = (b) => (method, path, user, body) => fetch(b + path, { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok(user) }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async r => ({ status: r.status, json: await r.json().catch(() => ({})) }));
   const api = on(b2), nokey = on(b3);
