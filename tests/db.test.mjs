@@ -147,6 +147,7 @@ test('AI tasks: recorded start to finish, owner/editor only, capped per month, l
   // users cannot write task rows or forge results by SQL
   await assert.rejects(db.asUser(ws.ed, c => c.query("insert into ai_tasks(workspace_id, created_by, kind, status) values ($1, $2, 'qa', 'done')", [ws.a, ws.ed])), e => e.code === '42501');
   await assert.rejects(db.asUser(ws.ed, c => c.query('update ai_tasks set tokens_in = 0, tokens_out = 0')), e => e.code === '42501');
+  await db.close();
 });
 
 test('QA gate: when required, a post needs a passing check for its current wording before approval', { skip }, async () => {
