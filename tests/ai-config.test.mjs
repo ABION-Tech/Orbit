@@ -14,7 +14,8 @@ test('workspace provider factory requires valid secure custom endpoints', () => 
   assert.throws(() => createConfiguredProvider({ provider: 'custom', apiKey: 'x', model: 'm' }), /endpoint/);
   assert.throws(() => createConfiguredProvider({ provider: 'custom', apiKey: 'x', model: 'm', baseUrl: 'http://example.com/v1' }), /HTTPS/);
   assert.throws(() => createConfiguredProvider({ provider: 'custom', apiKey: 'x', model: 'm', baseUrl: 'https://127.0.0.1/v1' }), /Private or local/);
-  assert.throws(() => createConfiguredProvider({ provider: 'custom', apiKey: 'x', model: 'm', baseUrl: 'https://example.com/v1' }), /API key/);
+  assert.doesNotThrow(() => createConfiguredProvider({ provider: 'custom', apiKey: 'x', model: 'm', baseUrl: 'https://example.com/v1' }));
+  assert.throws(() => createConfiguredProvider({ provider: 'custom', apiKey: 'x', model: 'm', baseUrl: 'https://user:pass@example.com/v1' }), /credentials/);
 });
 
 test('workspace provider resolution decrypts the workspace-bound secret only on the server', async () => {
