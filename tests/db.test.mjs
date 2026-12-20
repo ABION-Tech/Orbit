@@ -13,9 +13,9 @@ before(async () => {
   if (skip) return;
   assert.match(new URL(URL_).pathname + URL_, /test/);
   const { default: pg } = await import('pg'); const c = new pg.Client({ connectionString: URL_ }); await c.connect(); await c.query('drop schema public cascade; create schema public; drop schema if exists auth cascade'); await c.end();
-  const { migrate } = await import('../server/migrate.mjs'); const ran = await migrate(URL_, { local: true }); assert.deepEqual(ran, ['001_foundation.sql', '002_ai_tasks.sql', '003_qa_gate.sql', '004_team_invites.sql', '005_business_profile.sql', '006_profile_verify.sql', '007_growth_plan.sql', '008_workspace_state.sql', '009_publishing.sql']);
+  const { migrate } = await import('../server/migrate.mjs'); const ran = await migrate(URL_, { local: true }); assert.deepEqual(ran, ['001_foundation.sql', '002_ai_tasks.sql', '003_qa_gate.sql', '004_team_invites.sql', '005_business_profile.sql', '006_profile_verify.sql', '007_growth_plan.sql', '008_workspace_state.sql', '009_publishing.sql', '010_workspace_ai_config.sql']);
   mod = await import('../server/auth.mjs'); const { createApp } = await import('../server.mjs');
-  app = createApp({ log() {}, databaseUrl: URL_, jwtSecret: SECRET }); await new Promise(r => app.server.listen(0, '127.0.0.1', r)); base = 'http://127.0.0.1:' + app.server.address().port;
+  app = createApp({ log() {}, databaseUrl: URL_, verifyAccessToken: token => mod.verifyJwt(token, SECRET) }); await new Promise(r => app.server.listen(0, '127.0.0.1', r)); base = 'http://127.0.0.1:' + app.server.address().port;
 });
 after(() => app?.server.close());
 
