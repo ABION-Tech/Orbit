@@ -6,6 +6,9 @@ import crypto from 'node:crypto';
 const URL_ = process.env.TEST_DATABASE_URL, skip = !URL_ && 'TEST_DATABASE_URL not set';
 const SECRET = 'test-secret-test-secret-test-secret', ids = { a: crypto.randomUUID(), b: crypto.randomUUID(), c: crypto.randomUUID() };
 let app, base, ws = {}, mod;
+const pools = new Set();
+const openDb = async () => { const db = await openDb(); pools.add(db); return db; };
+const closeDb = async db => { pools.delete(db); await closeDb(db); };
 const tok = (u, over = {}) => mod.signJwt({ sub: u, role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 600, ...over }, SECRET);
 const call = (method, path, user, body, token) => fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(user || token ? { authorization: 'Bearer ' + (token || tok(user)) } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async r => ({ status: r.status, json: await r.json().catch(() => ({})) }));
 
@@ -17,7 +20,7 @@ before(async () => {
   mod = await import('../server/auth.mjs'); const { createApp } = await import('../server.mjs');
   app = createApp({ log() {}, databaseUrl: URL_, verifyAccessToken: token => mod.verifyJwt(token, SECRET) }); await new Promise(r => app.server.listen(0, '127.0.0.1', r)); base = 'http://127.0.0.1:' + app.server.address().port;
 });
-after(() => app?.server.close());
+after(async () => { for (const db of pools) await db.close().catch(() => {}); if (app) await new Promise(resolve => app.server.close(resolve)); });
 
 test('migrations are idempotent', { skip }, async () => { const { migrate } = await import('../server/migrate.mjs'); assert.deepEqual(await migrate(URL_, { local: true }), []); });
 
@@ -73,30 +76,30 @@ test('content flow: draft > pending > approved needs owner/admin > scheduled; in
 });
 
 test('database itself refuses posted without a platform id, and users cannot write platform_post_id', { skip }, async () => {
-  const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  const db = await openDb();
   const id = (await call('POST', `/api/w/${ws.a}/content`, ids.a, { platform: 'x', data: { caption: 'y' } })).json.id;
   await assert.rejects(db.asUser(ids.a, c => c.query("update content_items set status='posted' where id=$1", [id])), e => e.code === '23514' || e.code === '42501');
   await assert.rejects(db.asUser(ids.a, c => c.query("update content_items set platform_post_id='fake' where id=$1", [id])), e => e.code === '42501');
   await assert.rejects(db.asUser(ids.a, c => c.query("insert into content_items(workspace_id,platform,data,created_by,status) values ($1,'x','{}',$2,'posted')", [ws.a, ids.a])), e => e.code === '42501');
-  await db.close();
+  await closeDb(db);
 });
 
 test('event trail is append-only and a user cannot move content to another workspace', { skip }, async () => {
-  const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  const db = await openDb();
   await assert.rejects(db.asUser(ids.a, c => c.query('delete from content_events')), e => e.code === '42501');
   await assert.rejects(db.asUser(ids.a, c => c.query("update content_events set note='x'")), e => e.code === '42501');
   const id = (await call('POST', `/api/w/${ws.a}/content`, ids.a, { platform: 'x', data: { caption: 'z' } })).json.id;
   await assert.rejects(db.asUser(ids.a, c => c.query('update content_items set workspace_id=$1 where id=$2', [ws.b, id])));
-  await db.close();
+  await closeDb(db);
 });
 
 test('raw SQL as user B returns nothing from workspace A (row-level security, not just API checks)', { skip }, async () => {
-  const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  const db = await openDb();
   for (const t of ['workspaces', 'members', 'knowledge_records', 'content_items', 'content_events']) {
     const n = await db.asUser(ids.b, c => c.query(`select count(*)::int n from ${t} where ${t === 'workspaces' ? 'id' : 'workspace_id'} = $1`, [ws.a]).then(r => r.rows[0].n)); assert.equal(n, 0, t);
   }
   assert.equal(await db.asUser(ids.b, c => c.query("update content_items set data='{}' where workspace_id=$1", [ws.a]).then(r => r.rowCount)), 0);
-  await db.close();
+  await closeDb(db);
 });
 
 test('database errors never leak SQL to the caller', { skip }, async () => {
@@ -125,7 +128,7 @@ test('editing a post: wording only in draft; metrics allowed later; viewers, out
 });
 
 test('AI tasks: recorded start to finish, owner/editor only, capped per month, legacy open route closed', { skip }, async () => {
-  process.env.AI_PROVIDER = 'mock'; const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  process.env.AI_PROVIDER = 'mock'; const db = await openDb();
   const biz = { product: 'Ankara bags', platforms: ['instagram'], description: 'Handmade bags in Lagos' };
   const run = (u, name, b) => call('POST', `/api/w/${ws.a}/ai/${name}`, u, b);
   assert.equal((await call('POST', '/api/ai/week-plan', ids.a, biz)).status, 401);                 // the open route is closed when a database is configured
@@ -147,11 +150,11 @@ test('AI tasks: recorded start to finish, owner/editor only, capped per month, l
   // users cannot write task rows or forge results by SQL
   await assert.rejects(db.asUser(ws.ed, c => c.query("insert into ai_tasks(workspace_id, created_by, kind, status) values ($1, $2, 'qa', 'done')", [ws.a, ws.ed])), e => e.code === '42501');
   await assert.rejects(db.asUser(ws.ed, c => c.query('update ai_tasks set tokens_in = 0, tokens_out = 0')), e => e.code === '42501');
-  await db.close();
+  await closeDb(db);
 });
 
 test('QA gate: when required, a post needs a passing check for its current wording before approval', { skip }, async () => {
-  process.env.AI_PROVIDER = 'mock'; const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  process.env.AI_PROVIDER = 'mock'; const db = await openDb();
   const W = (await call('POST', '/api/workspaces', ids.a, { name: 'Gate Co' })).json.id, mk = async data => (await call('POST', `/api/w/${W}/content`, ids.a, { platform: 'instagram', data })).json.id;
   const st = (id, to) => call('POST', `/api/w/${W}/content/${id}/status`, ids.a, { to }), qa = (cids) => call('POST', `/api/w/${W}/ai/qa`, ids.a, { product: 'bags', content_ids: cids });
   const good = await mk({ caption: 'Handmade Ankara bags from Lagos. Message us to order today.', cta: 'DM us' }), bad = await mk({ caption: 'Short', cta: '' });
@@ -172,11 +175,11 @@ test('QA gate: when required, a post needs a passing check for its current wordi
   await assert.rejects(db.asUser(ids.a, c => c.query('select record_qa($1,$2,1,$3,9,$4)', [bad, '00000000-0000-4000-8000-000000000000', 'approve', '[]'])), e => e.code === 'ORB03');   // no such running task
   assert.equal((await call('PATCH', `/api/w/${ws.a}/settings`, ws.ed, { require_qa: false })).status, 403);
   assert.equal((await call('PATCH', `/api/w/${W}/settings`, ids.a, { require_qa: 'yes' })).status, 400);
-  await db.close();
+  await closeDb(db);
 });
 
 test('Knowledge-aware drafting: only this workspace\'s verified facts reach the AI, and a figure outside them blocks the gate until an owner verifies it', { skip }, async () => {
-  process.env.AI_PROVIDER = 'mock'; const { createDb } = await import('../server/db.mjs'); const { runAiTask } = await import('../server/ai-run.mjs'); const db = await createDb(URL_);
+  process.env.AI_PROVIDER = 'mock'; const { runAiTask } = await import('../server/ai-run.mjs'); const db = await openDb();
   const W = (await call('POST', '/api/workspaces', ids.a, { name: 'Facts Co' })).json.id, W2 = (await call('POST', '/api/workspaces', ids.b, { name: 'Other Co' })).json.id;
   const fact = async (w, who, body, verify) => { const rr = await call('POST', `/api/w/${w}/knowledge`, who, { kind: 'offer', body, source: 'test' }); assert.equal(rr.status, 201, 'fact saved: ' + body); const id = rr.json.id; if (verify) assert.equal((await call('PATCH', `/api/w/${w}/knowledge/${id}`, who, { verification: 'verified' })).status, 200); return id; };
   await fact(W, ids.a, 'Bags cost 15,000 naira', true); await fact(W, ids.a, 'We offer a 50% discount to everyone', false);
@@ -210,7 +213,7 @@ test('Knowledge-aware drafting: only this workspace\'s verified facts reach the 
   assert.equal(plain.json.recorded, false); assert.equal(plain.json.results[0].verdict, 'revise');
   // 6) an outsider gets 404 before any Knowledge is read
   assert.equal((await call('POST', `/api/w/${W2}/ai/week-plan`, ids.a, { product: 'x', platforms: ['instagram'] })).status, 404);
-  await db.close();
+  await closeDb(db);
 });
 
 // ---------- Team: invites and member management (migration 004)
@@ -305,7 +308,7 @@ test('members: only the owner changes roles or removes people; the owner is fixe
 });
 
 test('database itself: no second owner, no token_hash for members, no self-promotion, no forged members', { skip }, async () => {
-  const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  const db = await openDb();
   await assert.rejects(db.asUser(T.owner, c => c.query("insert into members(workspace_id,user_id,role) values ($1,$2,'owner')", [T.ws, crypto.randomUUID()]), T.oEmail), e => e.code === 'ORB06');
   await assert.rejects(db.asUser(T.owner, c => c.query("update members set role='admin' where user_id=$1", [T.owner]), T.oEmail), e => e.code === 'ORB06');
   await assert.rejects(db.asUser(T.owner, c => c.query('select token_hash from invites'), T.oEmail), e => e.code === '42501');
@@ -313,7 +316,7 @@ test('database itself: no second owner, no token_hash for members, no self-promo
   const sneaky = crypto.randomUUID();
   await assert.rejects(db.asUser(sneaky, c => c.query("insert into members(workspace_id,user_id,role) values ($1,$2,'viewer')", [T.ws, sneaky])), e => e.code === '42501');   // a stranger cannot add themselves
   assert.equal(await db.asUser(sneaky, c => c.query('select count(*)::int n from invites').then(r => r.rows[0].n)), 0);
-  await db.close();
+  await closeDb(db);
 });
 
 // ---------- Automatic invite email (Resend). The mailer is injected: no test ever calls the real service.
@@ -373,13 +376,13 @@ test('profile: bad input is refused; editors and admins may save, viewers and ou
   assert.deepEqual((await call('GET', `/api/w/${ws.b}/profile`, ids.b)).json, { profile: null });                // Beta has its own, empty profile
 });
 test('profile: the database itself refuses a viewer, a forged author and a version rewind', { skip }, async () => {
-  const { createDb } = await import('../server/db.mjs'); const db = await createDb(URL_);
+  const db = await openDb();
   assert.equal(await db.asUser(ids.c, c => c.query("update business_profiles set data = '{}' where workspace_id = $1", [ws.a]).then(r => r.rowCount)), 0);   // row-level security hides it from a viewer
   assert.equal(await db.asUser(ids.b, c => c.query('select count(*)::int n from business_profiles where workspace_id = $1', [ws.a]).then(r => r.rows[0].n)), 0);
   await assert.rejects(db.asUser(ids.a, c => c.query('update business_profiles set updated_by = $1 where workspace_id = $2', [ids.b, ws.a])), e => e.code === '42501');
   await assert.rejects(db.asUser(ids.b, c => c.query("insert into business_profiles(workspace_id, data, updated_by) values ($1, '{}', $2)", [ws.a, ids.b])), e => e.code === '42501');
   await assert.rejects(db.asUser(ids.a, c => c.query("update business_profiles set workspace_id = $1 where workspace_id = $2", [ws.b, ws.a])), e => e.code === '42501');
-  await db.close();
+  await closeDb(db);
 });
 
 test('profile verify: owner/admin only, current version only, an edit cancels it', { skip }, async () => {
@@ -395,7 +398,7 @@ test('profile verify: owner/admin only, current version only, an edit cancels it
 });
 
 test('profile reaches the AI only while verified', { skip }, async () => {
-  const { createDb } = await import('../server/db.mjs'); const { loadFacts } = await import('../server/ai-run.mjs'); const db = await createDb(URL_);
+  const { loadFacts } = await import('../server/ai-run.mjs'); const db = await openDb();
   const url = `/api/w/${ws.a}/profile`, sent = async () => (await loadFacts({ db, userId: ids.a, ws: ws.a })).filter(f => f.source === 'Business profile').map(f => f.fact);
   const { version } = (await call('GET', url, ids.a)).json.profile;
   assert.deepEqual(await sent(), []);
@@ -403,12 +406,12 @@ test('profile reaches the AI only while verified', { skip }, async () => {
   assert.ok((await sent()).includes('Business name: Changed'));
   await call('PATCH', url, ids.a, { verified: false, version });
   assert.deepEqual(await sent(), []);
-  await db.close();
+  await closeDb(db);
 });
 
 test('growth plan: needs a verified profile, is saved as draft, only owner/admin approve', { skip }, async () => {
   const { createDb } = await import('../server/db.mjs'); const { runAiTask } = await import('../server/ai-run.mjs'); const { mock } = await import('../ai/providers/mock.mjs');
-  const db = await createDb(URL_), run = u => runAiTask({ db, userId: u, ws: ws.a, name: 'growth-plan', input: {}, provider: mock() });
+  const db = await openDb(), run = u => runAiTask({ db, userId: u, ws: ws.a, name: 'growth-plan', input: {}, provider: mock() });
   const { default: pg } = await import('pg'); const su = new pg.Client({ connectionString: URL_ }); await su.connect(); await su.query('update workspaces set ai_monthly_token_cap = 10000000'); await su.query("insert into members(workspace_id, user_id, email, role) values ($1, $2, 'v@x.test', 'viewer') on conflict (workspace_id, user_id) do update set role = 'viewer'", [ws.a, ids.c]); await su.end();
   const url = `/api/w/${ws.a}/plan`, get = async () => (await call('GET', url, ids.c)).json.plan;
   await assert.rejects(run(ids.a), /Verify the Business profile/);
@@ -422,7 +425,7 @@ test('growth plan: needs a verified profile, is saved as draft, only owner/admin
   assert.equal((await call('PATCH', url, ids.a, { version: 1 })).status, 200);
   assert.equal((await get()).status, 'approved');
   assert.equal((await call('GET', url, ids.b)).status, 404);
-  await db.close();
+  await closeDb(db);
 });
 
 test('workspace state: shared, versioned, role-checked, isolated', { skip }, async () => {
@@ -449,7 +452,7 @@ test('publishing: connect, publish, refusals, unknown outcomes, resolve, and wha
   const own = crypto.randomUUID(), adm = crypto.randomUUID(), edt = crypto.randomUUID(), vwr = crypto.randomUUID(), out = crypto.randomUUID();
   const W = (await api('POST', '/api/workspaces', own, { name: 'Bakery' })).json.id, su = new pg.Client({ connectionString: URL_ }); await su.connect();
   await su.query("insert into members(workspace_id, user_id, email, role) values ($1,$2,'a@x.test','admin'),($1,$3,'e@x.test','editor'),($1,$4,'v@x.test','viewer')", [W, adm, edt, vwr]);
-  const db = await createDb(URL_), conn = { account_id: '1234567890', token: 'good-token-1111111111' };
+  const db = await openDb(), conn = { account_id: '1234567890', token: 'good-token-1111111111' };
   const status = async id => (await su.query('select status, platform_post_id from content_items where id = $1', [id])).rows[0];
   const approved = async (platform = 'facebook', data = { caption: 'Fresh bread today', fmt: 'Text post' }) => {
     const id = (await api('POST', `/api/w/${W}/content`, edt, { platform, data })).json.id;
@@ -552,5 +555,5 @@ test('publishing: connect, publish, refusals, unknown outcomes, resolve, and wha
     assert.equal((await api('POST', `/api/w/${W}/channels/facebook/verify`, edt)).status, 403);
     assert.equal((await api('DELETE', `/api/w/${W}/channels/facebook`, edt)).status, 403); assert.equal((await api('DELETE', `/api/w/${W}/channels/facebook`, own)).status, 200);
     assert.equal((await api('GET', `/api/w/${W}/channels`, own)).json.channels[0].connected, false); assert.equal((await api('DELETE', `/api/w/${W}/channels/facebook`, own)).status, 404);
-  } finally { await su.end(); await db.close(); app2.server.close(); app3.server.close(); await g.close(); }
+  } finally { await su.end(); await closeDb(db); app2.server.close(); app3.server.close(); await g.close(); }
 });
