@@ -20,7 +20,7 @@ before(async () => {
   mod = await import('../server/auth.mjs'); const { createApp } = await import('../server.mjs');
   app = createApp({ log() {}, databaseUrl: URL_, verifyAccessToken: token => mod.verifyJwt(token, SECRET) }); await new Promise(r => app.server.listen(0, '127.0.0.1', r)); base = 'http://127.0.0.1:' + app.server.address().port;
 });
-after(async () => { for (const db of pools) await db.close().catch(() => {}); if (app) await new Promise(resolve => app.server.close(resolve)); });
+after(async () => { for (const db of pools) await db.close().catch(() => {}); if (app) { app.server.closeAllConnections?.(); await new Promise(resolve => app.server.close(resolve)); } });
 
 test('migrations are idempotent', { skip }, async () => { const { migrate } = await import('../server/migrate.mjs'); assert.deepEqual(await migrate(URL_, { local: true }), []); });
 
@@ -338,7 +338,7 @@ test('invite email: sent automatically with a working link; the token is not ret
     assert.equal((await c2('POST', '/api/invites/accept', as(crypto.randomUUID(), 'mail2@acme.test'), { token: f.json.token })).status, 400);       // the old link is dead
     const l = (await c2('GET', `/api/w/${T.ws}/invites`, O)).json.invites.filter(i => i.email === 'mail2@acme.test' && i.state === 'pending'); assert.equal(l.length, 1);
     assert.equal((await c2('POST', `/api/w/${T.ws}/invites/${rs.json.id}/resend`, as(T.ed, 'new.person@acme.test'))).status, 404);                    // not a member any more: no access
-  } finally { app2.server.close(); }
+  } finally { app2.server.closeAllConnections?.(); app2.server.close(); }
 });
 test('mailer: Resend request shape, no key leaks into errors, and an unset or partial config is "not configured"', async () => {
   const { createMailer, inviteMessage } = await import('../server/mailer.mjs'); let seen;
@@ -555,5 +555,5 @@ test('publishing: connect, publish, refusals, unknown outcomes, resolve, and wha
     assert.equal((await api('POST', `/api/w/${W}/channels/facebook/verify`, edt)).status, 403);
     assert.equal((await api('DELETE', `/api/w/${W}/channels/facebook`, edt)).status, 403); assert.equal((await api('DELETE', `/api/w/${W}/channels/facebook`, own)).status, 200);
     assert.equal((await api('GET', `/api/w/${W}/channels`, own)).json.channels[0].connected, false); assert.equal((await api('DELETE', `/api/w/${W}/channels/facebook`, own)).status, 404);
-  } finally { await su.end(); await closeDb(db); app2.server.close(); app3.server.close(); await g.close(); }
+  } finally { await su.end(); await closeDb(db); app2.server.closeAllConnections?.(); app3.server.closeAllConnections?.(); app2.server.close(); app3.server.close(); await g.close(); }
 });
