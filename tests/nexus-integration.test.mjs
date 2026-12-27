@@ -85,6 +85,28 @@ test('rejects tampered signed request bodies', async () => {
   await assert.rejects(() => authenticateNexusServiceRequest({ req, body: { approval_id: 'tampered' }, db: { asPublisher: async () => ({ rowCount: 1 }) }, secret }), e => e.status === 401);
 });
 
+test('returns the saved Orbit return URL after validating a pending link intent', async () => {
+  const request = 'one-time-request-token-12345678901234567890';
+  const requestHash = crypto.createHash('sha256').update(request).digest('hex');
+  const returnUrl = 'https://orbit.example/?nexus=connected#settings';
+  const db = { asPublisher: fn => fn({ query: async sql => {
+    assert.ok(sql.includes('i.return_url'));
+    return { rows: [{
+      id: linkId,
+      workspace_id: workspaceId,
+      workspace_name: 'Orbit Demo',
+      return_url: returnUrl,
+      status: 'pending',
+      expires_at: new Date(Date.now() + 60000),
+      request_hash: requestHash,
+    }] };
+  } }) };
+  const out = await inspectNexusLinkIntent({ db, id: linkId, request });
+  assert.equal(out.return_url, returnUrl);
+  assert.equal(out.workspace_name, 'Orbit Demo');
+  assert.equal(out.status, 'pending');
+});
+
 test('allows an active workspace member to complete their own identity link idempotently', async () => {
   const sql = [];
   const request = 'one-time-request-token-12345678901234567890';
