@@ -29,8 +29,10 @@ test('creates a short-lived link intent only for workspace owners/admins', async
   const url = new URL(out.authorization_url);
   assert.equal(url.origin, 'https://nexus.example');
   assert.equal(url.pathname, '/connect/orbit');
-  assert.equal(url.searchParams.get('intent'), linkId);
-  assert.ok(url.searchParams.get('request').length >= 40);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  assert.equal(fragment.get('intent'), linkId);
+  assert.ok(fragment.get('request').length >= 40);
+  assert.equal(url.search, '');
   assert.equal(calls.length, 2);
 });
 
