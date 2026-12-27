@@ -71,13 +71,13 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
         const db = await getDb();
         await authenticateNexusServiceRequest({ req, body: input, db });
         let match;
-        if (req.method === 'GET' && (match = url.match(/^\\/api\\/integrations\\/nexus\\/link-intents\\/([0-9a-f-]{36})$/i))) {
+        if (req.method === 'GET' && (match = url.match(/^\/api\/integrations\/nexus\/link-intents\/([0-9a-f-]{36})$/i))) {
           return send(res, 200, await inspectNexusLinkIntent({ db, id: match[1], request: String(req.headers['x-nexus-link-request'] || '') }), hdr);
         }
-        if (req.method === 'POST' && (match = url.match(/^\\/api\\/integrations\\/nexus\\/link-intents\\/([0-9a-f-]{36})\\/complete$/i))) {
+        if (req.method === 'POST' && (match = url.match(/^\/api\/integrations\/nexus\/link-intents\/([0-9a-f-]{36})\/complete$/i))) {
           return send(res, 200, await completeNexusLinkIntent({ db, id: match[1], body: input }), hdr);
         }
-        if (req.method === 'POST' && (match = url.match(/^\\/api\\/integrations\\/nexus\\/links\\/([0-9a-f-]{36})\\/revoke$/i))) {
+        if (req.method === 'POST' && (match = url.match(/^\/api\/integrations\/nexus\/links\/([0-9a-f-]{36})\/revoke$/i))) {
           return send(res, 200, await unlinkNexusIdentity({ db, linkId: match[1] }), hdr);
         }
         return send(res, 404, { error: 'Not found' }, hdr);
