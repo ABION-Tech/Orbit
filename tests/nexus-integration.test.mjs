@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   createNexusLinkIntent,
   nexusRequestSignature,
@@ -74,15 +75,17 @@ test('rejects tampered signed request bodies', async () => {
 
 test('completes a link idempotently under the database transaction wrapper', async () => {
   const sql = [];
+  const request = 'one-time-request-token-12345678901234567890';
+  const requestHash = crypto.createHash('sha256').update(request).digest('hex');
   const db = { asPublisher: async fn => fn({ query: async (q, args) => {
     sql.push(q);
-    if (q.includes('select i.id')) return { rows: [{ id: linkId, workspace_id: workspaceId, created_by: userId, status: 'pending', expires_at: new Date(Date.now() + 60000) }] };
+    if (q.includes('select i.id')) return { rows: [{ id: linkId, workspace_id: workspaceId, created_by: userId, status: 'pending', expires_at: new Date(Date.now() + 60000), request_hash: requestHash }] };
     if (q.includes('select role from members')) return { rows: [{ role: 'owner' }] };
     if (q.includes('select id from nexus_user_links')) return { rows: [] };
     if (q.includes('insert into nexus_user_links')) return { rows: [{ id: linkId, linked_at: new Date() }] };
     return { rows: [], rowCount: 1 };
   } }) };
-  const out = await completeNexusLinkIntent({ db, id: linkId, body: { approval_id: 'approval-1', nexus_user_ref: 'nexus-user-ref-1' } });
+  const out = await completeNexusLinkIntent({ db, id: linkId, body: { approval_id: 'approval-1', nexus_user_ref: 'nexus-user-ref-1', request } });
   assert.equal(out.status, 'confirmed');
   assert.equal(out.approval_id, 'approval-1');
   assert.ok(sql.some(q => q.includes("set status = 'confirmed'")));
