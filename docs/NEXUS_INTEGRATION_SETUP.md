@@ -23,7 +23,7 @@ Apply `db/migrations/0042_nexus_optional_linking.sql` through the existing Orbit
 - `POST /api/integrations/nexus/link-intents/:id/complete` — Nexus service-authenticated completion.
 - `POST /api/integrations/nexus/links/:id/revoke` — Nexus service-authenticated revocation.
 
-Service requests use HMAC-SHA256 over timestamp, nonce, method, path and canonical JSON body, joined by newline characters. Headers: `X-Nexus-Timestamp`, `X-Nexus-Nonce`, `X-Nexus-Signature`. Timestamp tolerance is five minutes and a nonce is single-use. The signature function is exported from `server/nexus-integration.mjs` for the Nexus implementation and tests.
+Service requests use HMAC-SHA256 over timestamp, nonce, method, path and canonical JSON body, joined by newline characters. Completion must also include the original one-time `request` value in its signed JSON body; Orbit verifies its hash before linking. Expired replay nonces are pruned as new signed requests arrive. Headers: `X-Nexus-Timestamp`, `X-Nexus-Nonce`, `X-Nexus-Signature`. Timestamp tolerance is five minutes and a nonce is single-use. The signature function is exported from `server/nexus-integration.mjs` for the Nexus implementation and tests.
 
 ## Deliberate limitations
 
