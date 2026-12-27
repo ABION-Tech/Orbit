@@ -19,7 +19,7 @@ export async function createNexusLinkIntent({ db, userId, input, orbitWebOrigin 
   let parsed;
   try { parsed = new URL(returnUrl); } catch { throw fail('return_url is invalid'); }
   const base = new URL(orbitWebOrigin);
-  if (parsed.origin !== base.origin || !parsed.pathname.startsWith('/settings/integrations')) throw fail('return_url must point to Orbit integration settings', 403);
+  if (parsed.origin !== base.origin || !(parsed.pathname === '/settings/integrations' || parsed.pathname.startsWith('/settings/integrations/'))) throw fail('return_url must point to Orbit integration settings', 403);
 
   const intent = await db.asPublisher(async c => {
     const member = (await c.query(
