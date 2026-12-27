@@ -19,7 +19,7 @@ export async function createNexusLinkIntent({ db, userId, input, orbitWebOrigin 
   let parsed;
   try { parsed = new URL(returnUrl); } catch { throw fail('return_url is invalid'); }
   const base = new URL(orbitWebOrigin);
-  if (parsed.origin !== base.origin || !(parsed.pathname === '/settings/integrations' || parsed.pathname.startsWith('/settings/integrations/'))) throw fail('return_url must point to Orbit integration settings', 403);
+  if (parsed.origin !== base.origin || parsed.username || parsed.password || parsed.hash || !(parsed.pathname === '/settings/integrations' || parsed.pathname.startsWith('/settings/integrations/'))) throw fail('return_url must point to Orbit integration settings', 403);
 
   const intent = await db.asPublisher(async c => {
     const member = (await c.query(
@@ -74,7 +74,7 @@ export async function inspectNexusLinkIntent({ db, id, request }) {
       "select i.id, i.workspace_id, w.name as workspace_name, i.status, i.expires_at, i.request_hash from nexus_link_intents i join workspaces w on w.id = i.workspace_id where i.id = $1",
       [id]
     )).rows[0];
-    if (!row || row.status !== 'pending' || new Date(row.expires_at).getTime() <= Date.now() || row.request_hash !== hash(request)) throw fail('Link request not found or expired', 404);
+    if (!row || row.status !== 'pending' || new Date(row.expires_at).getTime() <= Date.now() || !equal(row.request_hash, hash(request))) throw fail('Link request not found or expired', 404);
     return { link_intent_id: row.id, workspace_name: row.workspace_name, status: row.status, expires_at: new Date(row.expires_at).toISOString() };
   });
 }
