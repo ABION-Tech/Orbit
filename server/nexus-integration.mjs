@@ -28,7 +28,9 @@ export async function createNexusLinkIntent({ db, userId, input, orbitWebOrigin 
       [workspaceId, userId]
     )).rows[0];
     if (!member) throw fail('Workspace not found', 404);
-    if (!['owner', 'admin'].includes(member.role)) throw fail('Only a workspace owner or administrator can connect Nexus', 403);
+    // This is a personal identity link, not a workspace/tenant mapping.
+    // Any active workspace member may link their own Orbit identity. Admin
+    // approval is reserved for the separate organisation/workspace mapping.
 
     const rawRequest = crypto.randomBytes(32).toString('base64url');
     const row = (await c.query(
