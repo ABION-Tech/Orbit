@@ -74,7 +74,7 @@ export async function inspectNexusLinkIntent({ db, id, request }) {
   if (!UUID.test(String(id || '')) || typeof request !== 'string' || request.length < 30 || request.length > 100) throw fail('Link request not found', 404);
   return db.asPublisher(async c => {
     const row = (await c.query(
-      "select i.id, i.workspace_id, w.name as workspace_name, i.status, i.expires_at, i.request_hash from nexus_link_intents i join workspaces w on w.id = i.workspace_id where i.id = $1",
+      "select i.id, i.workspace_id, w.name as workspace_name, i.return_url, i.status, i.expires_at, i.request_hash from nexus_link_intents i join workspaces w on w.id = i.workspace_id where i.id = $1",
       [id]
     )).rows[0];
     if (!row || row.status !== 'pending' || new Date(row.expires_at).getTime() <= Date.now() || !equal(row.request_hash, hash(request))) throw fail('Link request not found or expired', 404);
