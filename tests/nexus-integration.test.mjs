@@ -36,9 +36,18 @@ test('creates a short-lived link intent only for workspace owners/admins', async
   assert.equal(calls.length, 2);
 });
 
-test('rejects non-admin workspace members', async () => {
-  const db = { asPublisher: fn => fn({ query: async () => ({ rows: [{ role: 'member', name: 'Orbit Demo' }] }) }) };
-  await assert.rejects(() => createNexusLinkIntent({ db, userId, input: { workspace_id: workspaceId } }), e => e.status === 403);
+test('allows any active workspace member to link their own Nexus identity', async () => {
+  const db = { asPublisher: fn => fn({ query: async sql => sql.includes('select m.role')
+    ? { rows: [{ role: 'member', name: 'Orbit Demo' }] }
+    : { rows: [{ id: linkId, expires_at: new Date(Date.now() + 600000) }] } }) };
+  const out = await createNexusLinkIntent({ db, userId, input: { workspace_id: workspaceId }, orbitWebOrigin: 'https://orbit.example', nexusWebOrigin: 'https://nexus.example' });
+  assert.equal(out.link_intent_id, linkId);
+  assert.equal(out.workspace_name, 'Orbit Demo');
+});
+
+test('rejects users who are not members of the selected Orbit workspace', async () => {
+  const db = { asPublisher: fn => fn({ query: async () => ({ rows: [] }) }) };
+  await assert.rejects(() => createNexusLinkIntent({ db, userId, input: { workspace_id: workspaceId } }), e => e.status === 404);
 });
 
 test('rejects return URLs outside Orbit integration settings', async () => {
