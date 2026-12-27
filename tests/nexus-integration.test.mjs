@@ -6,6 +6,7 @@ import {
   nexusRequestSignature,
   authenticateNexusServiceRequest,
   completeNexusLinkIntent,
+  inspectNexusLinkIntent,
 } from '../server/nexus-integration.mjs';
 
 const userId = '6d8bfc02-a4e2-4f33-ad7f-688ec574e733';
