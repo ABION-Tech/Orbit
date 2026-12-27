@@ -18,6 +18,7 @@ Apply `db/migrations/011_nexus_optional_linking.sql` through the existing Orbit 
 
 ## Routes in this change
 
+- `GET /api/integrations/nexus/status` — Orbit-native Supabase bearer token; returns only the caller's own active link status.
 - `POST /api/integrations/nexus/link-intents` — Orbit-native Supabase bearer token; caller must be workspace owner/admin. Creates a ten-minute, one-use intent.
 - `GET /api/integrations/nexus/link-intents/:id` — Nexus service-authenticated inspection; the one-time request value is supplied in `X-Nexus-Link-Request`.
 - `POST /api/integrations/nexus/link-intents/:id/complete` — Nexus service-authenticated completion.
