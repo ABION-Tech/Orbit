@@ -42,7 +42,7 @@ Both changes are in draft pull requests and have Vercel preview deployments. Nex
 
 Before enabling the integration in staging, configure matching high-entropy service secrets and the correct web/API origins in preview/staging environments only. Then verify login return, explicit approval, connection status, disconnect/revocation, expiry, replay rejection, duplicate-link prevention and workspace membership checks.
 
-No production environment variables were changed, no production migration was run, and no production deployment was made in this change.
+No production application code, environment variables or database migrations were changed as part of this integration.
 
 ## Deliberate limitations
 
