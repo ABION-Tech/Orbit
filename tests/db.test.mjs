@@ -16,7 +16,7 @@ before(async () => {
   if (skip) return;
   assert.match(new URL(URL_).pathname + URL_, /test/);
   const { default: pg } = await import('pg'); const c = new pg.Client({ connectionString: URL_ }); await c.connect(); await c.query('drop schema public cascade; create schema public; drop schema if exists auth cascade'); await c.end();
-  const { migrate } = await import('../server/migrate.mjs'); const ran = await migrate(URL_, { local: true }); assert.deepEqual(ran, ['001_foundation.sql', '002_ai_tasks.sql', '003_qa_gate.sql', '004_team_invites.sql', '005_business_profile.sql', '006_profile_verify.sql', '007_growth_plan.sql', '008_workspace_state.sql', '009_publishing.sql', '010_workspace_ai_config.sql']);
+  const { migrate } = await import('../server/migrate.mjs'); const ran = await migrate(URL_, { local: true }); assert.deepEqual(ran, ['001_foundation.sql', '002_ai_tasks.sql', '003_qa_gate.sql', '004_team_invites.sql', '005_business_profile.sql', '006_profile_verify.sql', '007_growth_plan.sql', '008_workspace_state.sql', '009_publishing.sql', '010_workspace_ai_config.sql', '011_nexus_optional_linking.sql']);
   mod = await import('../server/auth.mjs'); const { createApp } = await import('../server.mjs');
   app = createApp({ log() {}, databaseUrl: URL_, verifyAccessToken: token => mod.verifyJwt(token, SECRET) }); await new Promise(r => app.server.listen(0, '127.0.0.1', r)); base = 'http://127.0.0.1:' + app.server.address().port;
 });
@@ -40,6 +40,33 @@ test('create workspaces: creator becomes owner and sees only their own', { skip 
   assert.deepEqual((await call('GET', '/api/workspaces', ids.a)).json.workspaces.map(w => w.name), ['Acme']);
   assert.deepEqual((await call('GET', '/api/workspaces', ids.b)).json.workspaces.map(w => w.name), ['Beta']);
   assert.equal((await call('POST', '/api/workspaces', ids.a, { name: '  ' })).status, 400);
+});
+
+test('Nexus identity links enforce one active Orbit identity per Nexus identity', { skip }, async () => {
+  const { default: pg } = await import('pg');
+  const client = new pg.Client({ connectionString: URL_ });
+  await client.connect();
+  const intent1 = crypto.randomUUID(), intent2 = crypto.randomUUID(), intent3 = crypto.randomUUID();
+  const addIntent = (id, user) => client.query(
+    "insert into nexus_link_intents(id, workspace_id, created_by, return_url, request_hash, expires_at) values ($1,$2,$3,'https://orbit.example/#settings','hash-' || $1::text,now() + interval '10 minutes')",
+    [id, ws.a, user]
+  );
+  await addIntent(intent1, ids.a);
+  await client.query(
+    "insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,'nexus-ref-a','approval-a')",
+    [intent1, ids.a]
+  );
+  await addIntent(intent2, ids.a);
+  await assert.rejects(
+    client.query("insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,'nexus-ref-b','approval-b')", [intent2, ids.a]),
+    e => e.code === '23505'
+  );
+  await addIntent(intent3, ids.b);
+  await assert.rejects(
+    client.query("insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,'nexus-ref-a','approval-c')", [intent3, ids.b]),
+    e => e.code === '23505'
+  );
+  await client.end();
 });
 
 test('isolation: user B cannot read or write workspace A knowledge or content (404, not 403)', { skip }, async () => {

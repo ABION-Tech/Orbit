@@ -1,6 +1,7 @@
 // ORBIT server. No dependencies (Node 18+). Run: node server.mjs
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 import { status, getProvider } from './ai/registry.mjs'; import { weekPlan, qaCheck } from './ai/tasks.mjs'; import { runAiTask, isAiTask, aiUsage } from './server/ai-run.mjs'; import { integrationStatus } from './server/integrations.mjs'; import { verifySupabaseAccessToken, bearer } from './server/auth.mjs'; import { route } from './server/api.mjs'; import { createDb, httpError } from './server/db.mjs'; import { createMailer } from './server/mailer.mjs'; import { createPublishing } from './server/publishing.mjs'; import { resolveWorkspaceAiProvider } from './server/ai-config.mjs';
+import { createNexusLinkIntent, authenticateNexusServiceRequest, inspectNexusLinkIntent, completeNexusLinkIntent, unlinkNexusIdentity, getNexusLinkStatus } from './server/nexus-integration.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 for (const f of ['.env']) { try { for (const l of fs.readFileSync(path.join(here, f), 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ''); } } catch {} }
 
@@ -56,6 +57,37 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
       }
       if (req.method === 'GET' && url === '/api/ai/status') return send(res, 200, status(), hdr);   // never includes keys
       if (req.method === 'GET' && url === '/api/integrations') return send(res, 200, { channels: integrationStatus(publishing.available()) }, hdr);
+      if (req.method === 'GET' && url === '/api/integrations/nexus/status') {
+        if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
+        const { userId } = await verifyAccessToken(bearer(req));
+        if (apiLimiter.limited('nexus-link:' + userId)) return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' });
+        return send(res, 200, await getNexusLinkStatus({ db: await getDb(), userId }), hdr);
+      }
+      if (req.method === 'POST' && url === '/api/integrations/nexus/link-intents') {
+        if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
+        const input = await body(req);
+        const { userId } = await verifyAccessToken(bearer(req));
+        if (apiLimiter.limited('nexus-link:' + userId)) return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' });
+        const out = await createNexusLinkIntent({ db: await getDb(), userId, input });
+        return send(res, 201, out, hdr);
+      }
+      if (url.startsWith('/api/integrations/nexus/')) {
+        if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
+        const input = req.method === 'GET' ? {} : await body(req);
+        const db = await getDb();
+        await authenticateNexusServiceRequest({ req, body: input, db });
+        let match;
+        if (req.method === 'GET' && (match = url.match(/^\/api\/integrations\/nexus\/link-intents\/([0-9a-f-]{36})$/i))) {
+          return send(res, 200, await inspectNexusLinkIntent({ db, id: match[1], request: String(req.headers['x-nexus-link-request'] || '') }), hdr);
+        }
+        if (req.method === 'POST' && (match = url.match(/^\/api\/integrations\/nexus\/link-intents\/([0-9a-f-]{36})\/complete$/i))) {
+          return send(res, 200, await completeNexusLinkIntent({ db, id: match[1], body: input }), hdr);
+        }
+        if (req.method === 'POST' && (match = url.match(/^\/api\/integrations\/nexus\/links\/([0-9a-f-]{36})\/revoke$/i))) {
+          return send(res, 200, await unlinkNexusIdentity({ db, linkId: match[1] }), hdr);
+        }
+        return send(res, 404, { error: 'Not found' }, hdr);
+      }
       if (req.method === 'POST' && url.startsWith('/api/ai/')) {
         if (databaseUrl) return send(res, 401, { error: 'Sign in and use your workspace to run AI tasks' }, hdr);   // with a database, AI runs only as a signed-in, recorded, capped workspace task
         if (limiter.limited(clientKey(req))) { req.resume(); return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' }); }
