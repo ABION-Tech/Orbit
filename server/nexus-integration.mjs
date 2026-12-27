@@ -120,7 +120,9 @@ export async function unlinkNexusIdentity({ db, linkId }) {
   if (!UUID.test(String(linkId || ''))) throw fail('Link not found', 404);
   return db.asPublisher(async c => {
     const r = await c.query("update nexus_user_links set status = 'revoked', revoked_at = now() where id = $1 and status = 'active' returning id", [linkId]);
-    if (!r.rowCount) throw fail('Link not found', 404);
-    return { link_id: linkId, status: 'revoked' };
+    if (r.rowCount) return { link_id: linkId, status: 'revoked' };
+    const prior = (await c.query("select status from nexus_user_links where id = $1", [linkId])).rows[0];
+    if (prior?.status === 'revoked') return { link_id: linkId, status: 'revoked', replay: true };
+    throw fail('Link not found', 404);
   });
 }
