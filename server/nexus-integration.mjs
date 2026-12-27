@@ -107,10 +107,16 @@ export async function completeNexusLinkIntent({ db, id, body }) {
         [row.created_by, nexusUserRef]
       )).rows[0];
       if (existing) throw fail('One of these accounts is already linked', 409);
-      const link = (await c.query(
-        "insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,$3,$4) returning id, linked_at",
-        [id, row.created_by, nexusUserRef, approvalId]
-      )).rows[0];
+      let link;
+      try {
+        link = (await c.query(
+          "insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,$3,$4) returning id, linked_at",
+          [id, row.created_by, nexusUserRef, approvalId]
+        )).rows[0];
+      } catch (err) {
+        if (err?.code === '23505') throw fail('One of these accounts is already linked', 409);
+        throw err;
+      }
       await c.query("update nexus_link_intents set status = 'confirmed', consumed_at = now() where id = $1", [id]);
       return { link_id: link.id, approval_id: approvalId, status: 'confirmed', linked_at: new Date(link.linked_at).toISOString() };
   });
