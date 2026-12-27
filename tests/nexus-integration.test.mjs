@@ -12,7 +12,7 @@ const userId = '6d8bfc02-a4e2-4f33-ad7f-688ec574e733';
 const workspaceId = 'ab8bfc02-a4e2-4f33-ad7f-688ec574e733';
 const linkId = 'cb8bfc02-a4e2-4f33-ad7f-688ec574e733';
 
-test('creates a short-lived link intent only for workspace owners/admins', async () => {
+test('creates a short-lived link intent for an active workspace member', async () => {
   const calls = [];
   const db = { asPublisher: fn => fn({ query: async (sql, args) => {
     calls.push({ sql, args });
@@ -84,14 +84,14 @@ test('rejects tampered signed request bodies', async () => {
   await assert.rejects(() => authenticateNexusServiceRequest({ req, body: { approval_id: 'tampered' }, db: { asPublisher: async () => ({ rowCount: 1 }) }, secret }), e => e.status === 401);
 });
 
-test('completes a link idempotently under the database transaction wrapper', async () => {
+test('allows an active workspace member to complete their own identity link idempotently', async () => {
   const sql = [];
   const request = 'one-time-request-token-12345678901234567890';
   const requestHash = crypto.createHash('sha256').update(request).digest('hex');
   const db = { asPublisher: async fn => fn({ query: async (q, args) => {
     sql.push(q);
     if (q.includes('select i.id')) return { rows: [{ id: linkId, workspace_id: workspaceId, created_by: userId, status: 'pending', expires_at: new Date(Date.now() + 60000), request_hash: requestHash }] };
-    if (q.includes('select role from members')) return { rows: [{ role: 'owner' }] };
+    if (q.includes('select role from members')) return { rows: [{ role: 'member' }] };
     if (q.includes('select id from nexus_user_links')) return { rows: [] };
     if (q.includes('insert into nexus_user_links')) return { rows: [{ id: linkId, linked_at: new Date() }] };
     return { rows: [], rowCount: 1 };
