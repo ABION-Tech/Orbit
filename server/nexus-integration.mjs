@@ -37,8 +37,7 @@ export async function createNexusLinkIntent({ db, userId, input, orbitWebOrigin 
     return { id: row.id, expiresAt: row.expires_at, workspaceName: member.name, rawRequest };
   });
   const authorizationUrl = new URL('/connect/orbit', nexusWebOrigin);
-  authorizationUrl.searchParams.set('intent', intent.id);
-  authorizationUrl.searchParams.set('request', intent.rawRequest);
+  authorizationUrl.hash = new URLSearchParams({ intent: intent.id, request: intent.rawRequest }).toString();
   return { link_intent_id: intent.id, workspace_name: intent.workspaceName, authorization_url: authorizationUrl.toString(), expires_at: new Date(intent.expiresAt).toISOString() };
 }
 
