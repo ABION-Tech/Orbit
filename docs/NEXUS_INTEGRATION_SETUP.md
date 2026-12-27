@@ -14,7 +14,7 @@ Do not put secrets in GitHub, source code, client-side `VITE_*` variables, or lo
 
 ## Database migration
 
-Apply `db/migrations/0042_nexus_optional_linking.sql` through the existing Orbit migration process only after checking the target database and confirming the migration has not already been applied. It creates only Orbit-owned tables and revokes browser-role access. It does not alter existing customer data, workspaces, subscriptions or auth.
+Apply `db/migrations/011_nexus_optional_linking.sql` through the existing Orbit migration process only after checking the target database and confirming the migration has not already been applied. It creates only Orbit-owned tables and revokes browser-role access. It does not alter existing customer data, workspaces, subscriptions or auth.
 
 ## Routes in this change
 
