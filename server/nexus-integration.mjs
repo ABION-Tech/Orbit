@@ -82,13 +82,17 @@ export async function completeNexusLinkIntent({ db, id, body }) {
   const approvalId = cleanRef(body?.approval_id, 'approval_id');
   const nexusUserRef = cleanRef(body?.nexus_user_ref, 'nexus_user_ref');
   return db.asPublisher(async c => {
-    await c.query('begin');
-    try {
       const row = (await c.query(
-        "select i.id, i.workspace_id, i.created_by from nexus_link_intents i where i.id = $1 and i.status = 'pending' and i.expires_at > now() for update",
+        "select i.id, i.workspace_id, i.created_by, i.status, i.expires_at from nexus_link_intents i where i.id = $1 for update",
         [id]
       )).rows[0];
       if (!row) throw fail('Link request not found or expired', 404);
+      if (row.status === 'confirmed') {
+        const prior = (await c.query("select id, approval_id, linked_at from nexus_user_links where link_intent_id = $1", [id])).rows[0];
+        if (prior?.approval_id === approvalId) return { link_id: prior.id, approval_id: approvalId, status: 'confirmed', linked_at: new Date(prior.linked_at).toISOString(), replay: true };
+        throw fail('Link request has already been consumed', 409);
+      }
+      if (row.status !== 'pending' || new Date(row.expires_at).getTime() <= Date.now()) throw fail('Link request not found or expired', 404);
       const member = (await c.query(
         "select role from members where workspace_id = $1 and user_id = $2",
         [row.workspace_id, row.created_by]
@@ -100,13 +104,11 @@ export async function completeNexusLinkIntent({ db, id, body }) {
       )).rows[0];
       if (existing) throw fail('One of these accounts is already linked', 409);
       const link = (await c.query(
-        "insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref) values ($1,$2,$3) returning id, linked_at",
-        [id, row.created_by, nexusUserRef]
+        "insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,$3,$4) returning id, linked_at",
+        [id, row.created_by, nexusUserRef, approvalId]
       )).rows[0];
       await c.query("update nexus_link_intents set status = 'confirmed', consumed_at = now() where id = $1", [id]);
-      await c.query('commit');
       return { link_id: link.id, approval_id: approvalId, status: 'confirmed', linked_at: new Date(link.linked_at).toISOString() };
-    } catch (e) { await c.query('rollback').catch(() => {}); throw e; }
   });
 }
 
