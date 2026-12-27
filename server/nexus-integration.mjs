@@ -125,3 +125,15 @@ export async function unlinkNexusIdentity({ db, linkId }) {
     throw fail('Link not found', 404);
   });
 }
+
+export async function getNexusLinkStatus({ db, userId }) {
+  return db.asPublisher(async c => {
+    const row = (await c.query(
+      "select id, linked_at from nexus_user_links where orbit_user_id = $1 and status = 'active' order by linked_at desc limit 1",
+      [userId]
+    )).rows[0];
+    return row
+      ? { connected: true, link_id: row.id, linked_at: new Date(row.linked_at).toISOString() }
+      : { connected: false, link_id: null, linked_at: null };
+  });
+}
