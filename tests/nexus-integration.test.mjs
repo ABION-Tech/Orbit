@@ -91,3 +91,14 @@ test('completes a link idempotently under the database transaction wrapper', asy
   assert.ok(sql.some(q => q.includes("set status = 'confirmed'")));
   assert.ok(!sql.some(q => q.trim().toLowerCase() === 'begin' || q.trim().toLowerCase() === 'commit'));
 });
+
+test('makes link revocation idempotent for retry after a lost response', async () => {
+  const db = { asPublisher: fn => fn({ query: async sql => {
+    if (sql.startsWith("update nexus_user_links")) return { rowCount: 0 };
+    if (sql.startsWith("select status")) return { rows: [{ status: 'revoked' }] };
+    return { rows: [] };
+  } }) };
+  const { unlinkNexusIdentity } = await import('../server/nexus-integration.mjs');
+  const out = await unlinkNexusIdentity({ db, linkId });
+  assert.deepEqual(out, { link_id: linkId, status: 'revoked', replay: true });
+});
