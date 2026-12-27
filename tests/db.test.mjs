@@ -42,6 +42,33 @@ test('create workspaces: creator becomes owner and sees only their own', { skip 
   assert.equal((await call('POST', '/api/workspaces', ids.a, { name: '  ' })).status, 400);
 });
 
+test('Nexus identity links enforce one active Orbit identity per Nexus identity', { skip }, async () => {
+  const { default: pg } = await import('pg');
+  const client = new pg.Client({ connectionString: URL_ });
+  await client.connect();
+  const intent1 = crypto.randomUUID(), intent2 = crypto.randomUUID(), intent3 = crypto.randomUUID();
+  const addIntent = (id, user) => client.query(
+    "insert into nexus_link_intents(id, workspace_id, created_by, return_url, request_hash, expires_at) values ($1,$2,$3,'https://orbit.example/#settings','hash-' || $1::text,now() + interval '10 minutes')",
+    [id, ws.a, user]
+  );
+  await addIntent(intent1, ids.a);
+  await client.query(
+    "insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,'nexus-ref-a','approval-a')",
+    [intent1, ids.a]
+  );
+  await addIntent(intent2, ids.a);
+  await assert.rejects(
+    client.query("insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,'nexus-ref-b','approval-b')", [intent2, ids.a]),
+    e => e.code === '23505'
+  );
+  await addIntent(intent3, ids.b);
+  await assert.rejects(
+    client.query("insert into nexus_user_links(link_intent_id, orbit_user_id, nexus_user_ref, approval_id) values ($1,$2,'nexus-ref-a','approval-c')", [intent3, ids.b]),
+    e => e.code === '23505'
+  );
+  await client.end();
+});
+
 test('isolation: user B cannot read or write workspace A knowledge or content (404, not 403)', { skip }, async () => {
   assert.equal((await call('POST', `/api/w/${ws.a}/knowledge`, ids.a, { kind: 'business', body: 'We sell shea butter', source: 'client said' })).status, 201);
   assert.equal((await call('POST', `/api/w/${ws.a}/content`, ids.a, { platform: 'instagram', data: { caption: 'Hello' } })).status, 201);
