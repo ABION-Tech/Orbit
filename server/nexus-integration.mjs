@@ -103,7 +103,7 @@ export async function completeNexusLinkIntent({ db, id, body }) {
         "select role from members where workspace_id = $1 and user_id = $2",
         [row.workspace_id, row.created_by]
       )).rows[0];
-      if (!member || !['owner', 'admin'].includes(member.role)) throw fail('Orbit workspace permission changed; start a new link request', 403);
+      if (!member) throw fail('Orbit workspace membership is no longer active; start a new link request', 403);
       const existing = (await c.query(
         "select id from nexus_user_links where status = 'active' and (orbit_user_id = $1 or nexus_user_ref = $2) limit 1",
         [row.created_by, nexusUserRef]
