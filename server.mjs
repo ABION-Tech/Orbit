@@ -1,7 +1,7 @@
 // ORBIT server. No dependencies (Node 18+). Run: node server.mjs
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 import { status, getProvider } from './ai/registry.mjs'; import { weekPlan, qaCheck } from './ai/tasks.mjs'; import { runAiTask, isAiTask, aiUsage } from './server/ai-run.mjs'; import { integrationStatus } from './server/integrations.mjs'; import { verifySupabaseAccessToken, bearer } from './server/auth.mjs'; import { route } from './server/api.mjs'; import { createDb, httpError } from './server/db.mjs'; import { createMailer } from './server/mailer.mjs'; import { createPublishing } from './server/publishing.mjs'; import { resolveWorkspaceAiProvider } from './server/ai-config.mjs';
-import { createNexusLinkIntent, authenticateNexusServiceRequest, inspectNexusLinkIntent, completeNexusLinkIntent, unlinkNexusIdentity } from './server/nexus-integration.mjs';
+import { createNexusLinkIntent, authenticateNexusServiceRequest, inspectNexusLinkIntent, completeNexusLinkIntent, unlinkNexusIdentity, getNexusLinkStatus } from './server/nexus-integration.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 for (const f of ['.env']) { try { for (const l of fs.readFileSync(path.join(here, f), 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ''); } } catch {} }
 
@@ -57,6 +57,12 @@ export function createApp({ page = process.env.DASHBOARD_FILE || path.join(here,
       }
       if (req.method === 'GET' && url === '/api/ai/status') return send(res, 200, status(), hdr);   // never includes keys
       if (req.method === 'GET' && url === '/api/integrations') return send(res, 200, { channels: integrationStatus(publishing.available()) }, hdr);
+      if (req.method === 'GET' && url === '/api/integrations/nexus/status') {
+        if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
+        const { userId } = await verifyAccessToken(bearer(req));
+        if (apiLimiter.limited('nexus-link:' + userId)) return send(res, 429, { error: 'Too many requests. Wait a minute.' }, { ...hdr, 'Retry-After': '60' });
+        return send(res, 200, await getNexusLinkStatus({ db: await getDb(), userId }), hdr);
+      }
       if (req.method === 'POST' && url === '/api/integrations/nexus/link-intents') {
         if (!databaseUrl) return send(res, 503, { error: 'Database is not configured' }, hdr);
         const input = await body(req);
