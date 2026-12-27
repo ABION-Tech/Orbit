@@ -58,10 +58,13 @@ export async function authenticateNexusServiceRequest({ req, body, db, secret = 
   const path = String(req.url || '').split('?')[0];
   const expected = nexusRequestSignature({ method: req.method, path, timestamp, nonce, body, secret });
   if (!equal(signature, expected)) throw fail('Invalid service authentication', 401);
-  const inserted = await db.asPublisher(c => c.query(
-    "insert into nexus_integration_nonces(nonce, expires_at) values ($1, to_timestamp($2 / 1000.0) + interval '10 minutes') on conflict do nothing returning nonce",
-    [nonce, ts]
-  ));
+  const inserted = await db.asPublisher(async c => {
+    await c.query('delete from nexus_integration_nonces where expires_at < now()');
+    return c.query(
+      "insert into nexus_integration_nonces(nonce, expires_at) values ($1, to_timestamp($2 / 1000.0) + interval '10 minutes') on conflict do nothing returning nonce",
+      [nonce, ts]
+    );
+  });
   if (!inserted.rowCount) throw fail('Replayed service request', 409);
 }
 
@@ -81,12 +84,13 @@ export async function completeNexusLinkIntent({ db, id, body }) {
   if (!UUID.test(String(id || ''))) throw fail('Link request not found', 404);
   const approvalId = cleanRef(body?.approval_id, 'approval_id');
   const nexusUserRef = cleanRef(body?.nexus_user_ref, 'nexus_user_ref');
+  const request = cleanRef(body?.request, 'request');
   return db.asPublisher(async c => {
       const row = (await c.query(
-        "select i.id, i.workspace_id, i.created_by, i.status, i.expires_at from nexus_link_intents i where i.id = $1 for update",
+        "select i.id, i.workspace_id, i.created_by, i.status, i.expires_at, i.request_hash from nexus_link_intents i where i.id = $1 for update",
         [id]
       )).rows[0];
-      if (!row) throw fail('Link request not found or expired', 404);
+      if (!row || row.request_hash !== hash(request)) throw fail('Link request not found or expired', 404);
       if (row.status === 'confirmed') {
         const prior = (await c.query("select id, approval_id, linked_at from nexus_user_links where link_intent_id = $1", [id])).rows[0];
         if (prior?.approval_id === approvalId) return { link_id: prior.id, approval_id: approvalId, status: 'confirmed', linked_at: new Date(prior.linked_at).toISOString(), replay: true };
