@@ -59,7 +59,7 @@ test('authenticates signed Nexus service calls and rejects replayed nonces', asy
   req.headers['x-nexus-nonce'] = nonce;
   req.headers['x-nexus-signature'] = nexusRequestSignature({ method: req.method, path: req.url, timestamp, nonce, body, secret });
   let seen = false;
-  const db = { asPublisher: async fn => fn({ query: async () => ({ rowCount: seen ? 0 : (seen = true, 1) }) }) };
+  const db = { asPublisher: async fn => fn({ query: async sql => sql.startsWith('delete from nexus_integration_nonces') ? { rowCount: 0 } : ({ rowCount: seen ? 0 : (seen = true, 1) }) }) };
   await authenticateNexusServiceRequest({ req, body, db, secret });
   await assert.rejects(() => authenticateNexusServiceRequest({ req, body, db, secret }), e => e.status === 409);
 });
