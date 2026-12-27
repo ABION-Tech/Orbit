@@ -26,6 +26,7 @@ create table if not exists nexus_user_links (
   link_intent_id uuid not null unique references nexus_link_intents(id),
   orbit_user_id uuid not null,
   nexus_user_ref text not null,
+  approval_id text not null unique,
   status text not null default 'active' check (status in ('active','revoked')),
   linked_at timestamptz not null default now(),
   revoked_at timestamptz
