@@ -33,6 +33,8 @@ create table if not exists nexus_user_links (
 );
 create unique index if not exists nexus_user_links_active_pair_idx
   on nexus_user_links(orbit_user_id, nexus_user_ref) where status = 'active';
+create unique index if not exists nexus_user_links_active_orbit_idx
+  on nexus_user_links(orbit_user_id) where status = 'active';
 create unique index if not exists nexus_user_links_active_nexus_idx
   on nexus_user_links(nexus_user_ref) where status = 'active';
 
