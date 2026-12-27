@@ -15,11 +15,12 @@ const cleanRef = (value, name) => {
 export async function createNexusLinkIntent({ db, userId, input, orbitWebOrigin = process.env.ORBIT_WEB_ORIGIN || 'https://orbit-abion.vercel.app', nexusWebOrigin = process.env.NEXUS_WEB_ORIGIN || 'https://app.nexusabion.com', now = Date.now() }) {
   const workspaceId = String(input?.workspace_id || '');
   if (!UUID.test(workspaceId)) throw fail('A valid workspace_id is required');
-  const returnUrl = typeof input?.return_url === 'string' ? input.return_url : orbitWebOrigin + '/settings/integrations';
+  const returnUrl = typeof input?.return_url === 'string' ? input.return_url : orbitWebOrigin + '/#settings';
   let parsed;
   try { parsed = new URL(returnUrl); } catch { throw fail('return_url is invalid'); }
   const base = new URL(orbitWebOrigin);
-  if (parsed.origin !== base.origin || parsed.username || parsed.password || parsed.hash || !(parsed.pathname === '/settings/integrations' || parsed.pathname.startsWith('/settings/integrations/'))) throw fail('return_url must point to Orbit integration settings', 403);
+  const safePath = parsed.pathname === '/settings/integrations' || parsed.pathname.startsWith('/settings/integrations/') || (parsed.pathname === '/' && parsed.hash === '#settings');
+  if (parsed.origin !== base.origin || parsed.username || parsed.password || !safePath) throw fail('return_url must point to Orbit integration settings', 403);
 
   const intent = await db.asPublisher(async c => {
     const member = (await c.query(
@@ -75,7 +76,7 @@ export async function inspectNexusLinkIntent({ db, id, request }) {
       [id]
     )).rows[0];
     if (!row || row.status !== 'pending' || new Date(row.expires_at).getTime() <= Date.now() || !equal(row.request_hash, hash(request))) throw fail('Link request not found or expired', 404);
-    return { link_intent_id: row.id, workspace_name: row.workspace_name, status: row.status, expires_at: new Date(row.expires_at).toISOString() };
+    return { link_intent_id: row.id, workspace_name: row.workspace_name, return_url: row.return_url, status: row.status, expires_at: new Date(row.expires_at).toISOString() };
   });
 }
 
